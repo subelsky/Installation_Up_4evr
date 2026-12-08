@@ -10,7 +10,10 @@
 #     label    human description
 #     cat      power | ui | system | performance | updates | danger
 #     sudo     1 if applying needs admin, else 0
-#     check    shell that PRINTS the current value (read-only, no sudo)
+#     check    shell that PRINTS the current value (read-only, no sudo).
+#              If it prints "manual: <what to do>", the setting can't be
+#              checked or applied by script on this Mac: check shows it as
+#              [ ?? ] (not drift) and apply skips it, printing the note.
 #     desired  extended-regex the check output must match to count as "OK"
 #     apply    shell that puts the machine into the desired state
 #     revert   shell that restores the macOS default
@@ -56,10 +59,11 @@ add power_autorestart "Auto-restart after a power failure" power 1 \
   'pmset -c autorestart 0'
 
 # ---- user interface ---------------------------------------------------------
-# NOTE: doNotDisturb is the legacy Notification Center key. On Monterey+ Focus
-# largely supersedes it; we still set it as it is harmless and helps older OSes.
+# NOTE: doNotDisturb is the legacy Notification Center key. Focus (macOS 12
+# Monterey and later) ignores it, and a script can't read Focus without Full
+# Disk Access, so on 12+ this is a manual step: set a Focus schedule by hand.
 add do_not_disturb "Silence notifications (legacy DND)" ui 0 \
-  'defaults -currentHost read com.apple.notificationcenterui doNotDisturb 2>/dev/null || echo 0' '^1$' \
+  'v=$(sw_vers -productVersion 2>/dev/null); if [ "${v%%.*}" -ge 12 ] 2>/dev/null; then echo "manual: macOS $v ignores this key; set a Focus schedule in System Settings → Focus"; else defaults -currentHost read com.apple.notificationcenterui doNotDisturb 2>/dev/null || echo 0; fi' '^1$' \
   'defaults -currentHost write com.apple.notificationcenterui doNotDisturb -boolean true' \
   'defaults -currentHost write com.apple.notificationcenterui doNotDisturb -boolean false'
 
@@ -130,8 +134,11 @@ add disable_crash_reporter "DANGER: hide crash dialogs (needs SIP off)" danger 1
   'chmod 000 "/System/Library/CoreServices/Problem Reporter.app"' \
   'chmod 755 "/System/Library/CoreServices/Problem Reporter.app"'
 
-# Blocked when FileVault is on; modern macOS also needs /etc/kcpassword.
+# Blocked when FileVault is on, and also needs /etc/kcpassword (the encoded
+# password), which this script can't create: turn auto-login on in System
+# Settings. The check names what's missing, so it never reads OK while
+# auto-login can't happen.
 add enable_auto_login "DANGER: auto-login current user" danger 1 \
-  'defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null || echo none' "^${ME}$" \
+  'u=$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null || echo none); if fdesetup status 2>/dev/null | grep -q "FileVault is On"; then echo "$u (FileVault on: auto-login is blocked)"; elif [ "$u" != none ] && [ ! -f /etc/kcpassword ]; then echo "$u (no /etc/kcpassword: set it in System Settings → Users & Groups)"; else echo "$u"; fi' "^${ME}$" \
   "defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string ${ME}" \
   'defaults delete /Library/Preferences/com.apple.loginwindow autoLoginUser'

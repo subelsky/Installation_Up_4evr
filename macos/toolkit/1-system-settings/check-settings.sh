@@ -2,7 +2,8 @@
 # ============================================================================
 #  Up 4evr — check-settings.sh   (Module 1, READ-ONLY)
 # ----------------------------------------------------------------------------
-#  Reports each enabled setting as OK or NEEDS-CHANGE. Changes NOTHING.
+#  Reports each enabled setting as OK, NEEDS-CHANGE, or ?? (can't be checked
+#  by script here; set it by hand as the note says). Changes NOTHING.
 #  Safe to run anytime, no admin needed. Used standalone as a pre-flight
 #  check and also called by Module 3 (monitor) to detect settings drift.
 #
@@ -11,6 +12,7 @@
 #     ./check-settings.sh --quiet    only print drifted/needs-change lines
 #     ./check-settings.sh --drift    machine mode: prints "DRIFT <key>" lines,
 #                                     exits 0 if all OK, 1 if any needs change
+#                                     (?? settings are never counted as drift)
 # ============================================================================
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -30,7 +32,7 @@ else
   G=""; Y=""; DIM=""; B=""; Z=""
 fi
 
-ok=0; todo=0; skipped=0
+ok=0; todo=0; manual=0; skipped=0
 [ "$MODE" = "human" ] && printf "%sUp 4evr — macOS settings check%s\n\n" "$B" "$Z"
 
 for rec in "${SETTINGS[@]}"; do
@@ -45,6 +47,12 @@ for rec in "${SETTINGS[@]}"; do
   fi
 
   cur="$(bash -c "$CHECK" 2>/dev/null)"
+  case "$cur" in manual:*)
+    # can't be checked by script on this Mac: show the note, don't count drift
+    manual=$((manual+1))
+    [ "$MODE" = "human" ] && printf "  %s[ ?? ]%s %-44s %s%s%s\n" "$Y" "$Z" "$LABEL" "$DIM" "$cur" "$Z"
+    continue ;;
+  esac
   if printf '%s' "$cur" | grep -Eq "$DESIRED"; then
     ok=$((ok+1))
     [ "$MODE" = "human" ] && printf "  %s[ OK ]%s %-44s %scurrent: %s%s\n" "$G" "$Z" "$LABEL" "$DIM" "${cur:-<empty>}" "$Z"
@@ -58,8 +66,8 @@ for rec in "${SETTINGS[@]}"; do
 done
 
 if [ "$MODE" = "human" ]; then
-  printf "\n%sSummary:%s %s%d OK%s · %s%d need change%s · %d disabled\n" \
-    "$B" "$Z" "$G" "$ok" "$Z" "$Y" "$todo" "$Z" "$skipped"
+  printf "\n%sSummary:%s %s%d OK%s · %s%d need change%s · %d to set by hand · %d disabled\n" \
+    "$B" "$Z" "$G" "$ok" "$Z" "$Y" "$todo" "$Z" "$manual" "$skipped"
   [ "$todo" -gt 0 ] && printf "Run %s./apply-settings.sh%s to apply the ones that need changing.\n" "$B" "$Z"
 fi
 
