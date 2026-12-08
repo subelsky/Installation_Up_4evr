@@ -72,10 +72,22 @@ fi
 if [ -n "$DISK_USED" ] && [ "$DISK_USED" -ge "$DISK_THRESHOLD" ] 2>/dev/null; then
   add_alert ":floppy_disk: Disk almost full on *${HOST}*: ${DISK_USED}% (threshold ${DISK_THRESHOLD}%)"
 fi
-# App alive
+# App alive. Like `pgrep -fi`, but only real processes (ww: full command
+# lines, never cut to the terminal width): skip keep-alive's own
+# `open -W <App>.app` wrapper (it can sit there while the app is stuck behind a
+# Gatekeeper prompt) and this script's shell. The name goes in through the
+# environment so it isn't on awk's own command line.
+app_running() {
+  ps -axww -o pid= -o ppid= -o args= 2>/dev/null | APP_NAME="$APP_NAME" ME="$$" awk '
+    $1+0 == ENVIRON["ME"]+0 || $2+0 == ENVIRON["ME"]+0 { next }
+    { args = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", args) }
+    args ~ /^(\/usr\/bin\/)?open / { next }
+    tolower(args) ~ tolower(ENVIRON["APP_NAME"]) { found = 1 }
+    END { exit !found }'
+}
 APP_OK="n/a"
 if [ -n "$APP_NAME" ]; then
-  if pgrep -fi "$APP_NAME" >/dev/null 2>&1; then APP_OK="running"; else
+  if app_running; then APP_OK="running"; else
     APP_OK="NOT running"
     add_alert ":x: App *${APP_NAME}* is NOT running on *${HOST}*"
   fi
