@@ -2,8 +2,10 @@
 
 The macOS toolkit. Same three modules as the other platforms, built on tools
 already in macOS (`defaults`, `pmset`, `launchctl`, `system_profiler`, `curl`) —
-no installer, no dependencies, works with the system bash (3.2). For the
-long-form *why* behind these settings, see the [macOS guide](../README.md).
+no installer, no dependencies, works with the system bash (3.2). (One
+optional helper, `set-audio-output.swift`, needs the Xcode Command Line Tools.)
+For the long-form *why* behind these settings, see the
+[macOS guide](../README.md).
 
 > Status: **built and tested end-to-end on macOS hardware.**
 
@@ -12,6 +14,7 @@ macos/toolkit/
   1-system-settings/   check-settings.sh · apply-settings.sh · settings.conf
   2-keep-alive/        install / list / remove -keepalive.command
   3-monitor/           monitor.sh · monitor.conf · install-monitor.command
+                       set-audio-output.swift  (optional; needs Xcode CLT)
 ```
 
 The `.command` files are double-clickable in Finder; the `.sh` files are run
@@ -89,3 +92,19 @@ The things that bite people setting up modern Macs for installs:
   guaranteed silence also configure a Focus schedule in System Settings.
 - **Logout/reboot:** Dock, Finder, and menu-bar changes fully take hold after a
   logout or restart.
+- **Audio interfaces take over the default output.** When a USB or Thunderbolt
+  audio interface is plugged in, reconnects after a dropout, or enumerates in a
+  different order after a reboot, macOS quietly makes it the default output, and
+  often the system (alert) output too. Alert beeps, UI sounds and anything that
+  plays to "the default device" then come out of the show's speakers or the
+  visitors' headphones. The robust fix is in the show app: address its output
+  device by name or ID, never "default". As a safety net, the `audio` settings
+  in Module 1 set the alert volume to 0 and turn off UI sound effects and the
+  startup chime; Module 3's `EXPECTED_AUDIO_OUTPUT` logs the default and system
+  output every pass and alerts when the default isn't the device you expect.
+  To move it back, the **optional** `3-monitor/set-audio-output.swift` lists
+  output devices and sets the default (`--system-too`: the alert output too;
+  `--mute`: muted) to the one you name, e.g.
+  `swift set-audio-output.swift --device "Speakers" --system-too --mute`. It is
+  the toolkit's one exception to "no dependencies": it needs the Xcode Command
+  Line Tools (`xcode-select --install`).

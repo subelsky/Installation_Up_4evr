@@ -3,7 +3,8 @@
 #  Up 4evr — monitor.sh   (Module 3)
 # ----------------------------------------------------------------------------
 #  One monitoring pass: append system specs to a rolling log, check the app is
-#  alive, check expected display is present, detect system-settings drift
+#  alive, check expected display is present, check the default audio output,
+#  detect system-settings drift
 #  (by reusing Module 1's check-settings.sh), and Slack-alert on problems.
 #
 #  Run it on a schedule with install-monitor.command, or by hand:
@@ -16,7 +17,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$HERE/monitor.conf" ] && source "$HERE/monitor.conf"
 
 # defaults for anything not set in the conf
-: "${APP_NAME:=}"; : "${EXPECTED_DISPLAY:=}"
+: "${APP_NAME:=}"; : "${EXPECTED_DISPLAY:=}"; : "${EXPECTED_AUDIO_OUTPUT:=}"
 : "${CPU_THRESHOLD:=90}"; : "${DISK_THRESHOLD:=90}"
 : "${ALERT_ON_DRIFT:=1}"; : "${SETTINGS_DIR:=}"
 : "${SLACK_WEBHOOK:=}"; : "${SLACK_USERNAME:=Up 4evr}"; : "${SLACK_ICON:=:satellite_antenna:}"
@@ -60,6 +61,43 @@ UPTIME="$(uptime | sed 's/^ *//')"
 TOP_MEM="$(ps axo rss=,comm= 2>/dev/null | sort -rn | head -4 | awk '{n=split($2,a,"/"); printf "    %.0f MB  %s\n", $1/1024, a[n]}')"
 DISPLAYS="$(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Online|Display Type' | sed 's/^ *//')"
 
+# Audio devices. system_profiler SPAudioDataType prints each device as a name
+# line ending in ":" followed by its indented properties, e.g.
+#
+#     Audio:
+#
+#         Devices:
+#
+#             Mac Studio Speakers:
+#
+#               Default Output Device: Yes
+#               Default System Output Device: Yes
+#               Manufacturer: Apple Inc.
+#               Output Channels: 2
+#               Current SampleRate: 48000
+#               Transport: Built-in
+#               Output Source: Mac Studio Speakers
+#
+#             Example USB Interface 4x4:
+#
+#               Input Channels: 4
+#               Manufacturer: Example Audio
+#               Output Channels: 4
+#               Current SampleRate: 48000
+#               Transport: USB
+#
+# audio_device_with "Default Output Device" prints the name of the device whose
+# property block holds "Default Output Device: Yes" (blank if none does).
+AUDIO_INFO="$(system_profiler SPAudioDataType 2>/dev/null)"
+audio_device_with() {
+  printf '%s\n' "$AUDIO_INFO" | awk -v want="$1: Yes" '
+    { line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line) }
+    line ~ /:$/  { name = substr(line, 1, length(line) - 1); next }
+    line == want { print name; exit }'
+}
+AUDIO_OUT="$(audio_device_with "Default Output Device")"
+AUDIO_SYS="$(audio_device_with "Default System Output Device")"
+
 # --- evaluate conditions -----------------------------------------------------
 # CPU
 if [ "$CPU_USED" -ge "$CPU_THRESHOLD" ] 2>/dev/null; then
@@ -85,6 +123,15 @@ if [ -n "$EXPECTED_DISPLAY" ]; then
     add_alert ":desktop_computer: Expected display (${EXPECTED_DISPLAY}) MISSING on *${HOST}*"
   fi
 fi
+# Default audio output. macOS switches it to a newly plugged-in interface, which
+# can send alert beeps and UI sounds out of the show's speakers.
+AUDIO_OK="n/a"
+if [ -n "$EXPECTED_AUDIO_OUTPUT" ]; then
+  if [ -n "$AUDIO_OUT" ] && printf '%s' "$AUDIO_OUT" | grep -Fqi -- "$EXPECTED_AUDIO_OUTPUT"; then AUDIO_OK="ok"; else
+    AUDIO_OK="WRONG"
+    add_alert ":speaker: Default audio output on *${HOST}* is ${AUDIO_OUT:-<none>}, expected ${EXPECTED_AUDIO_OUTPUT}. Fix: swift \"$HERE/set-audio-output.swift\" --device \"${EXPECTED_AUDIO_OUTPUT}\" --system-too"
+  fi
+fi
 # Settings drift — reuse Module 1
 DRIFT_OK="skipped"; DRIFT_LIST=""
 if [ "$ALERT_ON_DRIFT" = "1" ] && [ -f "$SETTINGS_DIR/check-settings.sh" ]; then
@@ -105,6 +152,7 @@ fi
   echo "CPU used: ${CPU_USED}%   Disk used: ${DISK_USED}%"
   echo "App ($APP_NAME): $APP_OK"
   echo "Display ($EXPECTED_DISPLAY): $DISP_OK"
+  echo "Audio output: ${AUDIO_OUT:-<none>}   System (alert) output: ${AUDIO_SYS:-<none>}   Expected ($EXPECTED_AUDIO_OUTPUT): $AUDIO_OK"
   echo "Settings: $DRIFT_OK"
   echo "Top memory:"
   printf '%s\n' "$TOP_MEM"
@@ -134,7 +182,7 @@ fi
 
 # --- console echo (handy when run by hand) -----------------------------------
 if [ "${1:-}" = "--once-now" ] || [ -t 1 ]; then
-  echo "Host $HOST | CPU ${CPU_USED}% | Disk ${DISK_USED}% | App($APP_NAME) $APP_OK | Display($EXPECTED_DISPLAY) $DISP_OK | $DRIFT_OK"
+  echo "Host $HOST | CPU ${CPU_USED}% | Disk ${DISK_USED}% | App($APP_NAME) $APP_OK | Display($EXPECTED_DISPLAY) $DISP_OK | Audio(${AUDIO_OUT:-none}) $AUDIO_OK | $DRIFT_OK"
   echo "Logged to $LOG"
   [ "${#ALERTS[@]}" -gt 0 ] && { echo "Alerts:"; for a in "${ALERTS[@]}"; do echo "  - $a"; done; } || echo "No alerts."
 fi
