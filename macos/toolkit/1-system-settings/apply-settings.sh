@@ -14,6 +14,7 @@
 #     ./apply-settings.sh --dry-run   show what would change, do nothing
 #
 #  The DANGER category always requires an explicit typed confirmation.
+#  Settings whose check prints "manual: ..." are skipped with that note.
 # ============================================================================
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -40,6 +41,7 @@ pending_keys() {  # $1 = category
     [ "$CAT" = "$cat" ] || continue
     local ev="SET_${KEY}"; [ "${!ev:-0}" = "1" ] || continue
     local cur; cur="$(bash -c "$CHECK" 2>/dev/null)"
+    case "$cur" in manual:*) continue ;; esac               # set by hand
     printf '%s' "$cur" | grep -Eq "$DESIRED" && continue   # already OK
     echo "$rec"
   done
@@ -97,6 +99,22 @@ apply_one() {  # $1 = record
   fi
 }
 
+# --- settings a script can't set here: print their notes, count them ---------
+print_manual() {
+  local rec cur n=0
+  for rec in "${SETTINGS[@]}"; do
+    IFS="$US" read -r KEY LABEL CAT SUDO CHECK DESIRED APPLY REVERT <<< "$rec"
+    local ev="SET_${KEY}"; [ "${!ev:-0}" = "1" ] || continue
+    cur="$(bash -c "$CHECK" 2>/dev/null)"
+    case "$cur" in manual:*)
+      [ "$n" = "0" ] && printf "\n%s── set by hand ──%s  (skipped: a script can't do these here)\n" "$B" "$Z"
+      printf "  %s[ ?? ]%s %s %s(%s)%s\n" "$Y" "$Z" "$LABEL" "$DIM" "$cur" "$Z"
+      n=$((n+1)) ;;
+    esac
+  done
+  MANUAL_COUNT=$n
+}
+
 # --- main --------------------------------------------------------------------
 printf "%sUp 4evr — apply macOS settings%s\n" "$B" "$Z"
 [ "$DRY" = "1" ] && printf "%s(dry run — nothing will change)%s\n" "$DIM" "$Z"
@@ -108,6 +126,7 @@ fi
 
 init_undo
 total_applied=0
+print_manual
 
 for cat in $CATS; do
   recs="$(pending_keys "$cat")"
@@ -151,6 +170,8 @@ elif [ "$total_applied" -gt 0 ]; then
   printf "%sApplied %d setting(s).%s Undo written to %s\n" "$B" "$total_applied" "$Z" "$UNDO"
   printf "Revert anytime with:  %sbash %s%s\n" "$B" "$UNDO" "$Z"
   printf "%sNote:%s some settings (Dock/Finder/menu bar) fully apply after logout or reboot.\n" "$DIM" "$Z"
+elif [ "$MANUAL_COUNT" -gt 0 ]; then
+  printf "Nothing a script can change — %d setting(s) to set by hand, listed above.\n" "$MANUAL_COUNT"
 else
   printf "Nothing to change — all enabled settings already correct.\n"
 fi

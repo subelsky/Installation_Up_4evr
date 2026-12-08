@@ -55,7 +55,10 @@ esac
 CPU_IDLE="$(top -l 2 -n 0 2>/dev/null | awk '/CPU usage/{gsub("%","");for(i=1;i<=NF;i++)if($i=="idle")v=$(i-1)} END{print v}')"
 [ -z "$CPU_IDLE" ] && CPU_IDLE=100
 CPU_USED="$(awk -v i="$CPU_IDLE" 'BEGIN{printf "%.0f", 100-i}')"
-DISK_USED="$(df -h / | awk 'NR==2{gsub("%","",$5); print $5}')"
+# On APFS (Catalina+) "/" is the sealed, read-only System volume, whose
+# Capacity stays low while the Data volume (where files go) fills. Read Data.
+DISK_VOL="/"; [ -d /System/Volumes/Data ] && DISK_VOL="/System/Volumes/Data"
+DISK_USED="$(df -h "$DISK_VOL" | awk 'NR==2{gsub("%","",$5); print $5}')"
 UPTIME="$(uptime | sed 's/^ *//')"
 TOP_MEM="$(ps axo rss=,comm= 2>/dev/null | sort -rn | head -4 | awk '{n=split($2,a,"/"); printf "    %.0f MB  %s\n", $1/1024, a[n]}')"
 DISPLAYS="$(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Online|Display Type' | sed 's/^ *//')"
@@ -69,10 +72,22 @@ fi
 if [ -n "$DISK_USED" ] && [ "$DISK_USED" -ge "$DISK_THRESHOLD" ] 2>/dev/null; then
   add_alert ":floppy_disk: Disk almost full on *${HOST}*: ${DISK_USED}% (threshold ${DISK_THRESHOLD}%)"
 fi
-# App alive
+# App alive. Like `pgrep -fi`, but only real processes (ww: full command
+# lines, never cut to the terminal width): skip keep-alive's own
+# `open -W <App>.app` wrapper (it can sit there while the app is stuck behind a
+# Gatekeeper prompt) and this script's shell. The name goes in through the
+# environment so it isn't on awk's own command line.
+app_running() {
+  ps -axww -o pid= -o ppid= -o args= 2>/dev/null | APP_NAME="$APP_NAME" ME="$$" awk '
+    $1+0 == ENVIRON["ME"]+0 || $2+0 == ENVIRON["ME"]+0 { next }
+    { args = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", args) }
+    args ~ /^(\/usr\/bin\/)?open / { next }
+    tolower(args) ~ tolower(ENVIRON["APP_NAME"]) { found = 1 }
+    END { exit !found }'
+}
 APP_OK="n/a"
 if [ -n "$APP_NAME" ]; then
-  if pgrep -fi "$APP_NAME" >/dev/null 2>&1; then APP_OK="running"; else
+  if app_running; then APP_OK="running"; else
     APP_OK="NOT running"
     add_alert ":x: App *${APP_NAME}* is NOT running on *${HOST}*"
   fi

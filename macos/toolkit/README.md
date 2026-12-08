@@ -35,6 +35,8 @@ bash undo-settings.sh       # revert everything that last apply changed
 ```
 
 - `check-settings.sh` changes nothing and needs no admin. Safe anytime.
+  A `[ ?? ]` line is a setting a script can't check or set on this Mac; its
+  note says what to do by hand. It isn't counted as drift, and `apply` skips it.
 - `apply-settings.sh` asks before each category and **auto-generates
   `undo-settings.sh`** recording the prior value of every setting it changes.
 - The **DANGER** category (disable Gatekeeper, hide crash reporter, auto-login)
@@ -82,10 +84,14 @@ The things that bite people setting up modern Macs for installs:
 - **SIP (System Integrity Protection)** blocks some old tricks. The
   "hide crash reporter" setting needs SIP disabled and will silently no-op
   otherwise — the script reports it as failed rather than pretending it worked.
-- **Auto-login** is blocked when FileVault is on and needs extra steps on recent
-  macOS; treat it as best-effort.
-- **Focus vs. Do Not Disturb:** the `doNotDisturb` default is legacy. On
-  Monterey+ Focus largely supersedes it; we still set it (harmless) but for
-  guaranteed silence also configure a Focus schedule in System Settings.
+- **Auto-login** is blocked when FileVault is on, and also needs
+  `/etc/kcpassword`, which `apply` can't create: turn auto-login on in System
+  Settings → Users & Groups. The check reports either problem instead of
+  reading OK.
+- **Focus vs. Do Not Disturb:** the `doNotDisturb` default is legacy, and
+  Focus (Monterey, macOS 12, and later) ignores it. A script can't read Focus
+  without Full Disk Access, so on 12+ the check shows `[ ?? ]` and asks you to
+  set a Focus schedule in System Settings → Focus; `apply` sets the old key
+  only on macOS 11 and earlier.
 - **Logout/reboot:** Dock, Finder, and menu-bar changes fully take hold after a
   logout or restart.
