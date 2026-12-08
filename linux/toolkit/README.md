@@ -73,6 +73,15 @@ nano monitor.conf                  # APP_NAME, SLACK_WEBHOOK, thresholds
 Logs roll daily to `~/.local/state/up4evr/monitor-YYYYMMDD.log`. Drift detection
 **reuses** `1-system-settings/check-settings.sh`.
 
+Slack hears about an alert once when it starts and once when it clears, with a
+reminder every `REMIND_HOURS` while it stands (`alert-state` in the log folder
+remembers the last pass). The daily summary still goes out when alerts are
+standing, and lists them.
+
+The monitor can't report its own death, so set `HEARTBEAT_URL` to a
+healthchecks.io, Cronitor, Better Stack or Sentry cron-monitor ping URL: it is
+fetched every pass, and that service alerts you when the pings stop.
+
 ---
 
 ## Linux notes

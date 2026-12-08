@@ -4,7 +4,9 @@
 # ----------------------------------------------------------------------------
 #  One monitoring pass: append system specs to a rolling log, check the app is
 #  alive and the expected display is present, detect settings drift (reusing
-#  Module 1's check-settings.sh), and Slack-alert on problems.
+#  Module 1's check-settings.sh), and Slack-alert on problems. An alert posts
+#  when it starts and when it clears, with a reminder every REMIND_HOURS while
+#  it stands; the pass's state lives in LOG_DIR/alert-state.
 #
 #     ./monitor.sh               one pass (log + alerts)
 #     ./monitor.sh --test-slack  send a test message to the webhook
@@ -19,20 +21,23 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 : "${ALERT_ON_DRIFT:=1}"; : "${SETTINGS_DIR:=}"
 : "${SLACK_WEBHOOK:=}"; : "${SLACK_USERNAME:=Up 4evr}"; : "${SLACK_ICON:=:satellite_antenna:}"
 : "${DAILY_SUMMARY_HOUR:=}"; : "${LOG_DIR:=}"
+: "${REMIND_HOURS=6}"; : "${HEARTBEAT_URL:=}"   # REMIND_HOURS blank = never remind
 [ -z "$LOG_DIR" ] && LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/up4evr"
 [ -z "$SETTINGS_DIR" ] && SETTINGS_DIR="$HERE/../1-system-settings"
 mkdir -p "$LOG_DIR" 2>/dev/null
 LOG="$LOG_DIR/monitor-$(date +%Y%m%d).log"
 HOST="$(hostname)"
 
-ALERTS=()
-add_alert() { ALERTS+=("$1"); }
+# Each alert has a stable key (cpu, disk, app, display, drift:<list>) and a text
+# that may carry changing numbers. The key decides new / standing / cleared.
+ALERT_KEYS=(); ALERTS=()
+add_alert() { ALERT_KEYS+=("$1"); ALERTS+=("$2"); }
 
 json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'BEGIN{ORS="\\n"}{print}' | sed 's/\\n$//'; }
 slack_post() {
   [ -z "$SLACK_WEBHOOK" ] && return 0
   local text; text="$(json_escape "$1")"
-  curl -s -m 15 -X POST -H 'Content-type: application/json' \
+  curl -fs -m 15 -X POST -H 'Content-type: application/json' \
     --data "{\"text\":\"${text}\",\"username\":\"${SLACK_USERNAME}\",\"icon_emoji\":\"${SLACK_ICON}\"}" \
     "$SLACK_WEBHOOK" >/dev/null 2>&1
 }
@@ -56,27 +61,27 @@ DISPLAYS="$(command -v xrandr >/dev/null 2>&1 && xrandr --query 2>/dev/null | gr
 
 # ---- evaluate ---------------------------------------------------------------
 if [ "$CPU_USED" -ge "$CPU_THRESHOLD" ] 2>/dev/null; then
-  add_alert ":fire: High CPU on *${HOST}*: ${CPU_USED}% (threshold ${CPU_THRESHOLD}%)"
+  add_alert cpu ":fire: High CPU on *${HOST}*: ${CPU_USED}% (threshold ${CPU_THRESHOLD}%)"
 fi
 if [ -n "$DISK_USED" ] && [ "$DISK_USED" -ge "$DISK_THRESHOLD" ] 2>/dev/null; then
-  add_alert ":floppy_disk: Disk almost full on *${HOST}*: ${DISK_USED}% (threshold ${DISK_THRESHOLD}%)"
+  add_alert disk ":floppy_disk: Disk almost full on *${HOST}*: ${DISK_USED}% (threshold ${DISK_THRESHOLD}%)"
 fi
 APP_OK="n/a"
 if [ -n "$APP_NAME" ]; then
   if pgrep -fi "$APP_NAME" >/dev/null 2>&1; then APP_OK="running"; else
-    APP_OK="NOT running"; add_alert ":x: App *${APP_NAME}* is NOT running on *${HOST}*"
+    APP_OK="NOT running"; add_alert app ":x: App *${APP_NAME}* is NOT running on *${HOST}*"
   fi
 fi
 DISP_OK="n/a"
 if [ -n "$EXPECTED_DISPLAY" ]; then
   if command -v xrandr >/dev/null 2>&1 && xrandr --query 2>/dev/null | grep -q "$EXPECTED_DISPLAY"; then DISP_OK="present"; else
-    DISP_OK="MISSING"; add_alert ":desktop_computer: Expected display (${EXPECTED_DISPLAY}) MISSING on *${HOST}*"
+    DISP_OK="MISSING"; add_alert display ":desktop_computer: Expected display (${EXPECTED_DISPLAY}) MISSING on *${HOST}*"
   fi
 fi
 DRIFT_OK="skipped"
 if [ "$ALERT_ON_DRIFT" = "1" ] && [ -f "$SETTINGS_DIR/check-settings.sh" ]; then
   DLIST="$(bash "$SETTINGS_DIR/check-settings.sh" --drift 2>/dev/null | awk '{print $2}' | paste -sd, -)"
-  if [ -n "$DLIST" ]; then DRIFT_OK="DRIFT: $DLIST"; add_alert ":wrench: System settings drifted on *${HOST}*: ${DLIST}"
+  if [ -n "$DLIST" ]; then DRIFT_OK="DRIFT: $DLIST"; add_alert "drift:${DLIST}" ":wrench: System settings drifted on *${HOST}*: ${DLIST}"
   else DRIFT_OK="all settings OK"; fi
 fi
 
@@ -95,25 +100,78 @@ fi
   echo
 } >> "$LOG"
 
-# ---- alerts -----------------------------------------------------------------
-if [ "${#ALERTS[@]}" -gt 0 ]; then
-  msg=":rotating_light: *Up 4evr alert — ${HOST}*"
-  for a in "${ALERTS[@]}"; do msg="$msg"$'\n'"• $a"; done
-  slack_post "$msg"
+# ---- compare with the last pass: new, standing, cleared --------------------
+# alert-state holds one line per standing alert: key, since, last posted (epoch
+# seconds) and text, tab-separated. A changed drift list is a new key; the old
+# one then clears silently, since the new alert says the same thing.
+STATE="$LOG_DIR/alert-state"; NOW="$(date +%s)"; TAB="$(printf '\t')"
+REMIND_SECS="$(awk -v h="$REMIND_HOURS" 'BEGIN{printf "%d", h*3600}')"
+touch "$STATE"
+NEW_MSG=""; REMIND_MSG=""; CLEAR_MSG=""; NEW_STATE=""; CUR_KEYS=""; CUR_BASES=""
+i=0
+while [ "$i" -lt "${#ALERTS[@]}" ]; do
+  key="${ALERT_KEYS[$i]}"; text="${ALERTS[$i]}"
+  CUR_KEYS="$CUR_KEYS$key"$'\n'; CUR_BASES="$CUR_BASES${key%%:*}"$'\n'
+  prev="$(awk -F'\t' -v k="$key" '$1==k' "$STATE")"
+  if [ -z "$prev" ]; then
+    since="$NOW"; last="$NOW"; NEW_MSG="$NEW_MSG"$'\n'"• $text"
+  else
+    since="$(printf '%s' "$prev" | cut -f2)"; last="$(printf '%s' "$prev" | cut -f3)"
+    if [ "$REMIND_SECS" -gt 0 ] && [ $((NOW - last)) -ge "$REMIND_SECS" ]; then
+      last="$NOW"; REMIND_MSG="$REMIND_MSG"$'\n'"• still standing ($(( (NOW - since) / 3600 ))h): $text"
+    fi
+  fi
+  NEW_STATE="$NEW_STATE$key$TAB$since$TAB$last$TAB$text"$'\n'
+  i=$((i + 1))
+done
+while IFS="$TAB" read -r key since last text; do
+  [ -z "$key" ] && continue
+  printf '%s' "$CUR_KEYS" | grep -qxF "$key" && continue
+  printf '%s' "$CUR_BASES" | grep -qxF "${key%%:*}" && continue
+  CLEAR_MSG="$CLEAR_MSG"$'\n'"• :white_check_mark: cleared: $text"
+done < "$STATE"
+
+# ---- post the changes ------------------------------------------------------
+if [ -n "$NEW_MSG" ]; then head=":rotating_light: *Up 4evr alert — ${HOST}*"
+elif [ -n "$REMIND_MSG" ]; then head=":hourglass: *Up 4evr reminder — ${HOST}*"
+else head="*Up 4evr — ${HOST}*"; fi
+msg="$head$NEW_MSG$REMIND_MSG$CLEAR_MSG"
+# Keep the old state if Slack is unreachable, so the next pass posts it again.
+if [ "$msg" = "$head" ] || slack_post "$msg"; then
+  printf '%s' "$NEW_STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+else
+  echo "$(date): Slack post failed; will retry next pass" >> "$LOG"
 fi
 
-# ---- daily heartbeat when healthy -------------------------------------------
-if [ -n "$DAILY_SUMMARY_HOUR" ] && [ "${#ALERTS[@]}" -eq 0 ]; then
+# ---- daily summary, listing any standing alerts ----------------------------
+if [ -n "$DAILY_SUMMARY_HOUR" ]; then
   STAMP="$LOG_DIR/.heartbeat-$(date +%Y%m%d)"
   if [ "$(date +%H)" = "$(printf '%02d' "$DAILY_SUMMARY_HOUR" 2>/dev/null || echo "$DAILY_SUMMARY_HOUR")" ] && [ ! -f "$STAMP" ]; then
-    slack_post ":white_check_mark: *${HOST}* healthy — app ${APP_OK}, CPU ${CPU_USED}%, disk ${DISK_USED}%, ${DRIFT_OK}. Uptime: ${UPTIME}"
-    touch "$STAMP"
+    if [ "${#ALERTS[@]}" -eq 0 ]; then
+      daily=":white_check_mark: *${HOST}* healthy — "
+    else
+      daily=":large_yellow_circle: *${HOST}* daily summary, ${#ALERTS[@]} standing alert(s) — "
+    fi
+    daily="${daily}app ${APP_OK}, CPU ${CPU_USED}%, disk ${DISK_USED}%, ${DRIFT_OK}. Uptime: ${UPTIME}"
+    i=0; while [ "$i" -lt "${#ALERTS[@]}" ]; do daily="$daily"$'\n'"• ${ALERTS[$i]}"; i=$((i + 1)); done
+    slack_post "$daily" && touch "$STAMP"
+  fi
+fi
+
+# ---- dead-man's switch: ping an external heartbeat every pass --------------
+# The service (healthchecks.io, Cronitor, ...) alerts when the pings stop, which
+# covers what this script can't report: the machine off, frozen or offline.
+HB="n/a"
+if [ -n "$HEARTBEAT_URL" ]; then
+  if curl -fsS -m 10 "$HEARTBEAT_URL" >/dev/null 2>&1; then HB="pinged"; else
+    HB="ping FAILED"; echo "$(date): heartbeat ping failed" >> "$LOG"
   fi
 fi
 
 # ---- console echo -----------------------------------------------------------
 if [ "${1:-}" = "--once-now" ] || [ -t 1 ]; then
   echo "Host $HOST | CPU ${CPU_USED}% | Mem ${MEM_USED}% | Disk ${DISK_USED}% | App($APP_NAME) $APP_OK | Display($EXPECTED_DISPLAY) $DISP_OK | $DRIFT_OK"
-  echo "Logged to $LOG"
+  echo "Logged to $LOG   Heartbeat: $HB"
+  [ -n "$NEW_MSG$REMIND_MSG$CLEAR_MSG" ] && echo "Changes this pass:$NEW_MSG$REMIND_MSG$CLEAR_MSG"
   [ "${#ALERTS[@]}" -gt 0 ] && { echo "Alerts:"; for a in "${ALERTS[@]}"; do echo "  - $a"; done; } || echo "No alerts."
 fi
