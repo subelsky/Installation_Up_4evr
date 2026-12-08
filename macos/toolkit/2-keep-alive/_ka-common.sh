@@ -47,6 +47,7 @@ managed_plists() { ls "$LA_DIR/$PREFIX."*.plist 2>/dev/null; }
 # Is a path somewhere macOS privacy controls (TCC) keep launchd jobs out of?
 # Desktop, Documents, Downloads, iCloud Drive, and external or network volumes.
 # Echoes a short name for the place and returns 0 if so; returns 1 if not.
+# A copy lives in ../3-monitor/install-monitor.command: keep the two in sync.
 protected_location() {
   local p="$1" dir name="" home r link n=0
   while [ -L "$p" ] && [ "$n" -lt 10 ]; do        # follow a symlinked file
