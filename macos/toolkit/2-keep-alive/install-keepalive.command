@@ -76,6 +76,8 @@ if ka_load "$PLIST"; then
   printf "%s✓ Installed and started.%s The app is now kept alive across crashes and logins.\n" "$G" "$Z"
   printf "  Manage it with  list-keepalive.command  /  remove-keepalive.command\n"
 else
-  printf "%sPlist written but launchctl load failed.%s It will still start at next login.\n" "$Y" "$Z"
+  printf "%sPlist written, but launchd would not load it: the app is NOT being watched right now.%s\n" "$R" "$Z"
+  printf "  It will be picked up at the next login. To start watching now, run this installer\n"
+  printf "  again in a few seconds, or:  launchctl bootstrap %s \"%s\"\n" "$GUI" "$PLIST"
 fi
 pause_if_clicked

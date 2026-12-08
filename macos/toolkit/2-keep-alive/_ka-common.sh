@@ -37,9 +37,46 @@ label_for() {
   echo "${PREFIX}.${base}"
 }
 
+# `launchctl bootout` returns before launchd has finished tearing the old job
+# down. A bootstrap in that window fails with "Bootstrap failed: 5:
+# Input/output error". So: after a bootout, wait until `launchctl print` can no
+# longer find the job (up to ~10 s), and retry a refused bootstrap a few times.
+# (install-monitor.command keeps its own copy of these two, so Module 3 stands
+# alone.)
+wait_for_bootout() {             # wait_for_bootout <label>
+  local tries=0
+  while launchctl print "$GUI/$1" >/dev/null 2>&1; do
+    [ "$tries" -ge 20 ] && return 1
+    sleep 0.5; tries=$((tries+1))
+  done
+  return 0
+}
+bootstrap_with_retry() {         # bootstrap_with_retry <plist>; 4 attempts, 1 s apart
+  local attempt=1 err
+  while :; do
+    err="$(launchctl bootstrap "$GUI" "$1" 2>&1)" && return 0
+    printf "%s  launchd refused (attempt %d of 4): %s%s\n" "$DIM" "$attempt" "${err:-no message}" "$Z" >&2
+    [ "$attempt" -ge 4 ] && return 1
+    sleep 1; attempt=$((attempt+1))
+  done
+}
+
 # launchctl load/unload that works on modern + legacy macOS.
-ka_load()   { launchctl bootstrap "$GUI" "$1" 2>/dev/null || launchctl load -w "$1"; }
-ka_unload() { launchctl bootout "$GUI/$1" 2>/dev/null || launchctl unload "$2"; }
+# If bootstrap keeps refusing: give up while the old job is still there, else
+# try the legacy `load -w` and trust only what launchd then reports holding
+# (`load -w` can exit 0 even when it failed).
+ka_load() {
+  local label
+  label="$(basename "$1" .plist)"
+  bootstrap_with_retry "$1" && return 0
+  launchctl print "$GUI/$label" >/dev/null 2>&1 && return 1
+  launchctl load -w "$1"
+  launchctl print "$GUI/$label" >/dev/null 2>&1
+}
+ka_unload() {
+  launchctl bootout "$GUI/$1" 2>/dev/null || launchctl unload "$2"
+  wait_for_bootout "$1"
+}
 
 # List plist files we manage (one path per line).
 managed_plists() { ls "$LA_DIR/$PREFIX."*.plist 2>/dev/null; }
