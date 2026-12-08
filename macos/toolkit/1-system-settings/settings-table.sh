@@ -8,7 +8,7 @@
 #  Each setting is one record with these fields, in order:
 #     key      matches SET_<key> in settings.conf
 #     label    human description
-#     cat      power | ui | system | performance | updates | danger
+#     cat      power | ui | system | audio | performance | updates | danger
 #     sudo     1 if applying needs admin, else 0
 #     check    shell that PRINTS the current value (read-only, no sudo)
 #     desired  extended-regex the check output must match to count as "OK"
@@ -93,6 +93,31 @@ add disable_wifi_prompt "Stop ask-to-join-network prompts" system 1 \
   'defaults read /Library/Preferences/SystemConfiguration/com.apple.airport JoinMode 2>/dev/null || echo Prompt' 'Automatic' \
   'defaults write /Library/Preferences/SystemConfiguration/com.apple.airport JoinMode -string Automatic' \
   'defaults write /Library/Preferences/SystemConfiguration/com.apple.airport JoinMode -string Prompt'
+
+# ---- audio ------------------------------------------------------------------
+# Keep the Mac's own sounds out of the show's speakers and headphones. macOS
+# makes a newly plugged-in audio interface the default (and often the alert)
+# output, so a beep or UI click can play through it. Muting these at the source
+# is a safety net; the show app should still pick its output device by name/ID.
+# Default alert volume is 100 (a percentage of the output volume).
+add alert_volume_zero "Alert volume 0 (no beeps)" audio 0 \
+  'osascript -e "alert volume of (get volume settings)" 2>/dev/null || echo unknown' '^0$' \
+  'osascript -e "set volume alert volume 0"' \
+  'osascript -e "set volume alert volume 100"'
+
+# "Play user interface sound effects" in System Settings > Sound. Unset = on.
+# May need a logout before every app picks it up.
+add ui_sounds_off "Turn off UI sound effects" audio 0 \
+  'defaults read NSGlobalDomain com.apple.sound.uiaudio.enabled 2>/dev/null || echo 1' '^0$' \
+  'defaults write NSGlobalDomain com.apple.sound.uiaudio.enabled -int 0' \
+  'defaults write NSGlobalDomain com.apple.sound.uiaudio.enabled -int 1'
+
+# The startup chime. Apple Silicon Macs honour the StartupMute NVRAM variable;
+# older Intel Macs may ignore it. Reading it needs no admin; setting it does.
+add startup_chime_off "Turn off the startup chime" audio 1 \
+  'nvram StartupMute 2>/dev/null || echo unset' '%01' \
+  'nvram StartupMute=%01' \
+  'nvram -d StartupMute'
 
 # ---- performance ------------------------------------------------------------
 add disable_app_nap "Disable App Nap" performance 0 \

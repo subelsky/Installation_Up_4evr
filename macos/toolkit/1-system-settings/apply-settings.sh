@@ -30,7 +30,7 @@ if [ -t 1 ]; then G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; DIM=$'\033[2m'; B
 else G=""; Y=""; R=""; DIM=""; B=""; Z=""; fi
 
 UNDO="$HERE/undo-settings.sh"
-CATS="power ui system performance updates danger"
+CATS="power ui system audio performance updates danger"
 
 # --- decide which settings are pending (enabled + not already correct) -------
 pending_keys() {  # $1 = category
