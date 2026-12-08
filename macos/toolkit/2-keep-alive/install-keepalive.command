@@ -57,19 +57,32 @@ if [ -f "$PLIST" ]; then
 fi
 
 mkdir -p "$LA_DIR"
-# render static keys from template, then populate ProgramArguments via PlistBuddy
+# Render the template: fill the static keys, and write one <string> per
+# argument at the ProgramArguments placeholder. The arguments are XML-escaped
+# here rather than passed through PlistBuddy, whose -c command splits on
+# spaces and quotes (an app path like "/Applications/My Show.app").
+xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+fail() {
+  printf "%s%s; aborting.%s\n" "$R" "$1" "$Z"; rm -f "$PLIST"; pause_if_clicked; exit 1
+}
 sed -e "s#__LABEL__#${LABEL}#g" \
     -e "s#__LOG__#${LOG}#g" \
-    "$HERE/keepalive.plist.template" > "$PLIST"
+    "$HERE/keepalive.plist.template" |
+while IFS= read -r line; do
+  if [ "$line" = "__PROGRAM_ARGUMENTS__" ]; then
+    for a in "${ARGS[@]}"; do printf '        <string>%s</string>\n' "$(xml_escape "$a")"; done
+  else
+    printf '%s\n' "$line"
+  fi
+done > "$PLIST" || fail "Could not write $PLIST"
 
-idx=0
-for a in "${ARGS[@]}"; do
-  /usr/libexec/PlistBuddy -c "Add :ProgramArguments:${idx} string ${a}" "$PLIST" >/dev/null 2>&1
-  idx=$((idx+1))
-done
-
-if plutil -lint "$PLIST" >/dev/null 2>&1; then :; else
-  printf "%sGenerated plist failed validation; aborting.%s\n" "$R" "$Z"; rm -f "$PLIST"; pause_if_clicked; exit 1
+if ! lint="$(plutil -lint "$PLIST" 2>&1)"; then
+  printf '%s\n' "$lint"; fail "Generated plist failed validation"
+fi
+# Every argument must have landed in ProgramArguments, or launchd runs nothing.
+n="$(awk '/<key>ProgramArguments<\/key>/{on=1; next} on && /<\/array>/{exit} on && /<string>/{n++} END{print n+0}' "$PLIST")"
+if [ "$n" != "${#ARGS[@]}" ]; then
+  fail "ProgramArguments has $n entries, expected ${#ARGS[@]}"
 fi
 
 if ka_load "$PLIST"; then
