@@ -51,6 +51,28 @@ printf "  Agent label: %s\n" "$LABEL"
 printf "  Plist      : %s\n" "$PLIST"
 printf "  App log    : %s\n\n" "$LOG"
 
+# A program run directly from a privacy-protected folder can't be read there
+# by launchd's job. (Apps go through LaunchServices and are mostly fine.)
+if [ "$MODE" = "exec" ] && where="$(protected_location "$TPATH")"; then
+  printf "%s⚠ This program is in %s.%s\n" "$Y" "$where" "$Z"
+  printf "  macOS privacy controls keep launchd jobs out of Desktop, Documents,\n"
+  printf "  Downloads, iCloud Drive and external or network volumes, so the agent\n"
+  printf "  may fail with \"Operation not permitted\", seen only in its log:\n"
+  printf "    %s\n" "$LOG"
+  printf "  %sFix:%s move the program (and any files it reads) somewhere else,\n" "$B" "$Z"
+  printf "       e.g. ~/up4evr/ or ~/Library/Application Support/up4evr/,\n"
+  printf "       and run this installer again with the new path.\n"
+  printf "  Or, if you know you want it, give the program (or its interpreter,\n"
+  printf "  such as /bin/bash for a script) Full Disk Access in System Settings →\n"
+  printf "  Privacy & Security → Full Disk Access.\n\n"
+  if [ ! -t 0 ]; then
+    printf "%sNot installed:%s no terminal to ask. Run it in Terminal to confirm.\n" "$R" "$Z"
+    pause_if_clicked; exit 1
+  fi
+  printf "%sInstall anyway? [y/N] %s" "$Y" "$Z"
+  read -r ans; case "$ans" in y|Y|yes|YES) ;; *) echo "Not installed."; pause_if_clicked; exit 0 ;; esac
+fi
+
 if [ -f "$PLIST" ]; then
   printf "%sAn agent for this app already exists. Replace it? [y/N] %s" "$Y" "$Z"
   read -r ans; case "$ans" in y|Y|yes|YES) ka_unload "$LABEL" "$PLIST" >/dev/null 2>&1 ;; *) echo "Left unchanged."; pause_if_clicked; exit 0 ;; esac

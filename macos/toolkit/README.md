@@ -76,6 +76,13 @@ The things that bite people setting up modern Macs for installs:
   LaunchServices. Module 2 uses `open -W <App>.app`, which launches it properly
   and blocks until it exits, so `KeepAlive` still relaunches it. (Plain,
   non-bundled executables are run directly and are fine.)
+- **Don't run the toolkit from Desktop, Documents or Downloads.** macOS
+  privacy controls keep launchd jobs out of those folders, iCloud Drive and
+  `/Volumes`, so an agent installed from there fails with "Operation not
+  permitted", seen only in its log. The installers warn and ask first. Move
+  the toolkit to e.g. `~/up4evr/` and re-run, or knowingly give `/bin/bash`
+  Full Disk Access. Apps kept alive with `open -W` are mostly fine, though one
+  run from Downloads may be App-Translocated to a temporary read-only copy.
 - **Apple Silicon / hardened runtime:** unsigned or ad-hoc-signed show apps may
   be blocked. Prefer a properly signed app, or knowingly use the DANGER
   Gatekeeper setting.
