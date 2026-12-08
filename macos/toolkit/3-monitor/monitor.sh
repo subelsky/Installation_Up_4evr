@@ -55,7 +55,10 @@ esac
 CPU_IDLE="$(top -l 2 -n 0 2>/dev/null | awk '/CPU usage/{gsub("%","");for(i=1;i<=NF;i++)if($i=="idle")v=$(i-1)} END{print v}')"
 [ -z "$CPU_IDLE" ] && CPU_IDLE=100
 CPU_USED="$(awk -v i="$CPU_IDLE" 'BEGIN{printf "%.0f", 100-i}')"
-DISK_USED="$(df -h / | awk 'NR==2{gsub("%","",$5); print $5}')"
+# On APFS (Catalina+) "/" is the sealed, read-only System volume, whose
+# Capacity stays low while the Data volume (where files go) fills. Read Data.
+DISK_VOL="/"; [ -d /System/Volumes/Data ] && DISK_VOL="/System/Volumes/Data"
+DISK_USED="$(df -h "$DISK_VOL" | awk 'NR==2{gsub("%","",$5); print $5}')"
 UPTIME="$(uptime | sed 's/^ *//')"
 TOP_MEM="$(ps axo rss=,comm= 2>/dev/null | sort -rn | head -4 | awk '{n=split($2,a,"/"); printf "    %.0f MB  %s\n", $1/1024, a[n]}')"
 DISPLAYS="$(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Online|Display Type' | sed 's/^ *//')"
