@@ -23,6 +23,34 @@ if [ -t 1 ]; then G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; DIM=$'\033[2m'; B
 else G=""; Y=""; R=""; DIM=""; B=""; Z=""; fi
 pause(){ case "${TERM_PROGRAM:-}" in Apple_Terminal|iTerm.app) printf "\n%sPress return to close…%s " "$DIM" "$Z"; read -r _ ;; esac; }
 
+# Same check as protected_location in ../2-keep-alive/_ka-common.sh (modules
+# don't depend on each other, so each carries its own copy).
+# Is a path somewhere macOS privacy controls (TCC) keep launchd jobs out of?
+# Desktop, Documents, Downloads, iCloud Drive, and external or network volumes.
+# Echoes a short name for the place and returns 0 if so; returns 1 if not.
+protected_location() {
+  local p="$1" dir name="" home r link n=0
+  while [ -L "$p" ] && [ "$n" -lt 10 ]; do        # follow a symlinked file
+    link="$(readlink "$p")"
+    case "$link" in /*) p="$link" ;; *) p="$(dirname "$p")/$link" ;; esac
+    n=$((n+1))
+  done
+  if [ -d "$p" ]; then dir="$p"; else dir="$(dirname "$p")"; name="/$(basename "$p")"; fi
+  r="$(cd "$dir" 2>/dev/null && pwd -P)"; [ -n "$r" ] && dir="$r"
+  home="$HOME"; r="$(cd "$HOME" 2>/dev/null && pwd -P)"; [ -n "$r" ] && home="$r"
+  # Mac disks ignore case by default, so compare in lower case.
+  p="$(printf '%s' "$dir$name/" | tr '[:upper:]' '[:lower:]')"
+  home="$(printf '%s' "$home" | tr '[:upper:]' '[:lower:]')"
+  case "$p" in
+    "$home/desktop/"*)                    echo "your Desktop folder" ;;
+    "$home/documents/"*)                  echo "your Documents folder" ;;
+    "$home/downloads/"*)                  echo "your Downloads folder" ;;
+    "$home/library/mobile documents/"*)   echo "iCloud Drive" ;;
+    /volumes/*)                           echo "an external or network volume (/Volumes)" ;;
+    *) return 1 ;;
+  esac
+}
+
 if [ "${1:-}" = "--remove" ]; then
   launchctl bootout "$GUI/$LABEL" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null
   rm -f "$PLIST"
@@ -32,6 +60,29 @@ fi
 INTERVAL="${1:-300}"
 if ! printf '%s' "$INTERVAL" | grep -Eq '^[0-9]+$'; then
   printf "%sInterval must be a number of seconds.%s\n" "$R" "$Z"; pause; exit 1
+fi
+
+# launchd runs the monitor as /bin/bash, which macOS privacy controls keep out
+# of some folders. Check before touching any agent already installed.
+if where="$(protected_location "$HERE")"; then
+  printf "%s⚠ This toolkit is in %s.%s\n" "$Y" "$where" "$Z"
+  printf "  macOS privacy controls keep launchd jobs out of Desktop, Documents,\n"
+  printf "  Downloads, iCloud Drive and external or network volumes. launchd runs\n"
+  printf "  the monitor as /bin/bash, which has no access there, so every run would\n"
+  printf "  fail with \"Operation not permitted\", seen only in:\n"
+  printf "    %s\n" "$LOG_DIR/$LABEL.err.log"
+  printf "  %sFix:%s move the whole toolkit folder somewhere else, e.g.\n" "$B" "$Z"
+  printf "       ~/Library/Application Support/up4evr/  or  ~/up4evr/\n"
+  printf "       and run install-monitor.command again from there.\n"
+  printf "  Or, if you know you want it, give /bin/bash Full Disk Access in System\n"
+  printf "  Settings → Privacy & Security → Full Disk Access (every bash script\n"
+  printf "  then gets it).\n\n"
+  if [ ! -t 0 ]; then
+    printf "%sNot installed:%s no terminal to ask. Run it in Terminal to confirm.\n" "$R" "$Z"
+    pause; exit 1
+  fi
+  printf "%sInstall anyway? [y/N] %s" "$Y" "$Z"
+  read -r ans; case "$ans" in y|Y|yes|YES) ;; *) echo "Not installed."; pause; exit 0 ;; esac
 fi
 
 chmod +x "$MONITOR" 2>/dev/null

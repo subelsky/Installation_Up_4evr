@@ -44,6 +44,32 @@ ka_unload() { launchctl bootout "$GUI/$1" 2>/dev/null || launchctl unload "$2"; 
 # List plist files we manage (one path per line).
 managed_plists() { ls "$LA_DIR/$PREFIX."*.plist 2>/dev/null; }
 
+# Is a path somewhere macOS privacy controls (TCC) keep launchd jobs out of?
+# Desktop, Documents, Downloads, iCloud Drive, and external or network volumes.
+# Echoes a short name for the place and returns 0 if so; returns 1 if not.
+protected_location() {
+  local p="$1" dir name="" home r link n=0
+  while [ -L "$p" ] && [ "$n" -lt 10 ]; do        # follow a symlinked file
+    link="$(readlink "$p")"
+    case "$link" in /*) p="$link" ;; *) p="$(dirname "$p")/$link" ;; esac
+    n=$((n+1))
+  done
+  if [ -d "$p" ]; then dir="$p"; else dir="$(dirname "$p")"; name="/$(basename "$p")"; fi
+  r="$(cd "$dir" 2>/dev/null && pwd -P)"; [ -n "$r" ] && dir="$r"
+  home="$HOME"; r="$(cd "$HOME" 2>/dev/null && pwd -P)"; [ -n "$r" ] && home="$r"
+  # Mac disks ignore case by default, so compare in lower case.
+  p="$(printf '%s' "$dir$name/" | tr '[:upper:]' '[:lower:]')"
+  home="$(printf '%s' "$home" | tr '[:upper:]' '[:lower:]')"
+  case "$p" in
+    "$home/desktop/"*)                    echo "your Desktop folder" ;;
+    "$home/documents/"*)                  echo "your Documents folder" ;;
+    "$home/downloads/"*)                  echo "your Downloads folder" ;;
+    "$home/library/mobile documents/"*)   echo "iCloud Drive" ;;
+    /volumes/*)                           echo "an external or network volume (/Volumes)" ;;
+    *) return 1 ;;
+  esac
+}
+
 pause_if_clicked() {
   # When launched by double-click, keep the Terminal window readable.
   case "${TERM_PROGRAM:-}" in Apple_Terminal|iTerm.app) printf "\n%sPress return to close…%s " "$DIM" "$Z"; read -r _ ;; esac
